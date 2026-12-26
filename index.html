@@ -34,6 +34,8 @@ button{cursor:pointer}button:disabled{opacity:.5}
 .P{background:var(--p)!important;color:var(--card)!important}
 .A{background:var(--a)!important;color:var(--card)!important}
 .H{background:var(--h)!important;color:var(--card)!important}
+.picked{outline:4px solid var(--accent);outline-offset:-4px}
+.dates b{font-size:15px;line-height:19px;white-space:pre-line}
 [hidden]{display:none!important}
 .cur{margin:0;font-size:13px;text-align:right}
 .line{display:flex;justify-content:space-between;gap:8px}
@@ -51,6 +53,8 @@ const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const nice=s=>new Date(s+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
 const rs=n=>'₹'+Number(n).toLocaleString('en-IN');
 const today=iso(new Date());
+const short=s=>new Date(s+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'});
+let picked=null;
 let docs={},pending={},ready=false,col=null,page='home',sid=null,cal=new Date(new Date().getFullYear(),new Date().getMonth(),1);
 const chains={};
 const get=id=>id in pending?pending[id].v:docs[id];
@@ -58,13 +62,13 @@ const ids=()=>[...new Set([...Object.keys(docs),...Object.keys(pending)])].filte
 function student(id){
   const s=get(id);if(!s)return null;
   const old={};ids().filter(k=>k.startsWith('d-')).forEach(k=>{const m=(get(k).marks||{})[id];if(m)old[k.slice(2)]=m});
-  return{id,name:s.name,days:s.days||12,fee:s.fee||0,paid:s.paid||0,marks:{...old,...s.marks}};
+  return{id,name:s.name,days:s.days||12,fee:s.fee||0,paid:s.paid||0,filled:s.filled||'',marks:{...old,...s.marks}};
 }
 /* A custom month is complete after s.days present days. Absent days fall inside it but do not count. */
 function months(s){
   const list=[];let m=null;
   Object.keys(s.marks).sort().forEach(d=>{
-    const x=s.marks[d];if(x!=='P'&&x!=='A')return;
+    const x=(s.marks[d]||'').toUpperCase();if(x!=='P'&&x!=='A')return;
     if(!m){m={n:list.length+1,from:d,to:d,P:0,A:0,done:false};list.push(m)}
     m.to=d;m[x]++;
     if(m.P>=s.days){m.done=true;m=null}
@@ -110,7 +114,7 @@ function form(s){
     if(!name||days<1||fi.value===''||fee<0){err.textContent='Fill in the name, days (1 or more) and fee.';return}
     close();
     if(s)put(student(s.id),{name,days,fee});
-    else save('s-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),{name,days,fee,paid:0,marks:{}});
+    else {save('s-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),{name,days,fee,paid:0,marks:{},filled:addDays(today,-1)});autoFill();render()}
   },'primary');
   const kids=[el('h2','',s?'Edit student':'Add student'),n,d,f,err,el('div','row',btn('Cancel',close),ok)];
   if(s){
@@ -124,9 +128,76 @@ function mark(date){
   const set=x=>{close();const s=student(sid);put(s,{marks:{...s.marks,[date]:x}})};
   open(el('h2','',nice(date)),btn('Present',()=>set('P'),'P'),btn('Absent',()=>set('A'),'A'),btn('Holiday',()=>set('H'),'H'),btn('Clear mark',()=>set('')),btn('Cancel',close));
 }
+function picker(y,m){
+  if(!picked){const b=btn('Select multiple days',()=>{picked=new Set();render()},'primary');b.disabled=!ready;return[el('p','note','Tap a date: P present, A absent, H holiday.'),b]}
+  const apply=v=>{const s=student(sid),marks={...s.marks};picked.forEach(d=>marks[d]=v);picked=null;put(s,{marks})};
+  const act=(t,v,cls)=>{const b=btn(t,()=>apply(v),cls);b.disabled=!picked.size;return b};
+  const all=btn('Select all unmarked days till today',()=>{
+    const marks=student(sid).marks;
+    for(let d=1;d<=new Date(y,m+1,0).getDate();d++){const k=y+'-'+pad(m+1)+'-'+pad(d);if(k<=today&&!marks[k])picked.add(k)}
+    render();
+  });
+  return[el('p','note',picked.size+' day(s) selected. Tap dates, then choose a mark. You can change months too.'),all,
+    el('div','row',act('Present','P','P'),act('Absent','A','A'),act('Holiday','H','H')),
+    el('div','row',act('Clear marks',''),btn('Cancel',()=>{picked=null;render()}))];
+}
+const settings=()=>({auto:false,from:today,off:[],holidays:[],...get('settings')});
+const addDays=(d,n)=>{const t=new Date(d+'T00:00');t.setDate(t.getDate()+n);return iso(t)};
+const isOff=(d,c)=>c.off.includes(new Date(d+'T00:00').getDay())||c.holidays.some(r=>d>=r.from&&d<=r.to);
+function persist(){try{localStorage.setItem('register',JSON.stringify(docs))}catch(e){$('status').textContent='Could not save on this phone.'}}
+/* Lower-case p and h are automatic marks. Upper-case ones were set by hand and are never changed. */
+function autoFill(){
+  const now=iso(new Date()),c=settings();if(!ready||!c.auto)return;
+  let changed=false;
+  for(const k of Object.keys(docs).filter(k=>k.startsWith('s-'))){
+    const s=docs[k],marks={...s.marks};
+    let d=s.filled&&addDays(s.filled,1)>c.from?addDays(s.filled,1):c.from;
+    if(d>now)continue;
+    for(;d<=now;d=addDays(d,1))if(marks[d]===undefined)marks[d]=isOff(d,c)?'h':'p';
+    docs[k]={...s,marks,filled:now};changed=true;
+  }
+  if(changed)persist();
+}
+function setHoliday(range,adding){
+  const c=settings();
+  c.holidays=adding?[...c.holidays,range]:c.holidays.filter(r=>r!==range);
+  for(const k of Object.keys(docs).filter(k=>k.startsWith('s-'))){
+    const marks={...docs[k].marks};
+    for(let d=range.from;d<=range.to;d=addDays(d,1)){
+      if(adding){if(marks[d]===undefined||marks[d]==='p')marks[d]='h'}
+      else if(marks[d]==='h'&&!isOff(d,c)){if(c.auto&&d>=c.from&&d<=today)marks[d]='p';else delete marks[d]}
+    }
+    docs[k]={...docs[k],marks};
+  }
+  docs.settings=c;persist();render();
+}
+function autoSheet(){
+  const c=settings();
+  const[fl,fi]=field('Start automatic present from','date',c.auto?c.from:today);
+  const days=el('div','row');days.style.flexWrap='wrap';
+  const boxes='Sun Mon Tue Wed Thu Fri Sat'.split(' ').map((n,i)=>{const b=el('input');b.type='checkbox';b.checked=c.off.includes(i);days.append(el('label','chk',b,n));return b});
+  const save1=on=>{
+    const from=fi.value||today;
+    if(on&&(!c.auto||from!==c.from))for(const k of Object.keys(docs).filter(k=>k.startsWith('s-')))docs[k]={...docs[k],filled:addDays(from,-1)};
+    docs.settings={...c,auto:on,from,off:boxes.flatMap((b,i)=>b.checked?[i]:[])};
+    persist();autoFill();render();autoSheet();
+  };
+  const[a,ai]=field('Holiday from','date','');const[z,zi]=field('Holiday to','date','');
+  const err=el('p','note');
+  const list=c.holidays.map(r=>el('div','row',el('span','',nice(r.from)+' – '+nice(r.to)),btn('Remove',()=>{setHoliday(r,false);autoSheet()})));
+  open(el('h2','','Automatic present'),el('p','note',c.auto?'ON. Each day is marked present for all students when you open the app. Tap a date to change it.':'OFF. You mark each day yourself.'),
+    fl,el('p','note','Weekly days off'),days,
+    el('div','row',btn(c.auto?'Turn off':'Turn on',()=>save1(!c.auto),'primary'),...(c.auto?[btn('Save changes',()=>save1(true))]:[])),
+    el('h2','','Long holidays'),...list,a,z,
+    btn('Add holiday',()=>{
+      const from=ai.value,to=zi.value||ai.value;
+      if(!from||to<from||addDays(from,366)<to){err.textContent='Choose a start date and an end date after it, within one year.';return}
+      setHoliday({from,to},true);autoSheet();
+    }),err,btn('Close',close));
+}
 function home(){
   const list=ids().filter(k=>k.startsWith('s-')).map(student).sort((a,b)=>a.name.localeCompare(b.name));
-  const kids=[el('h1','','My students')];
+  const kids=[el('h1','','My students'),btn('Automatic present: '+(settings().auto?'ON':'OFF')+' · Holidays',autoSheet)];
   for(const s of list){
     const b=btn('',()=>{sid=s.id;page='student';cal=new Date(+today.slice(0,4),+today.slice(5,7)-1,1);render();scrollTo(0,0)},'student');
     const due=summary(s).total;
@@ -137,10 +208,10 @@ function home(){
   const file=el('input');file.type='file';file.accept='.json,application/json';file.hidden=true;
   file.onchange=async()=>{
     let data;
-    try{data=JSON.parse(await file.files[0].text());if(!data||!Object.entries(data).every(([k,v])=>k.startsWith('s-')&&v&&typeof v.name==='string'&&v.marks))throw 0}
+    try{data=JSON.parse(await file.files[0].text());if(!data||!Object.entries(data).every(([k,v])=>k==='settings'?v&&Array.isArray(v.off)&&Array.isArray(v.holidays):k.startsWith('s-')&&v&&typeof v.name==='string'&&v.marks))throw 0}
     catch(e){$('status').textContent='That is not an attendance backup file.';return}
-    open(el('h2','','Restore backup?'),el('p','note','This replaces all records now on this phone with '+Object.keys(data).length+' student(s) from the file.'),el('div','row',btn('Cancel',close),btn('Restore',()=>{
-      try{localStorage.setItem('register',JSON.stringify(data));docs=data;$('status').textContent='Backup restored.'}catch(e){$('status').textContent='Could not restore on this phone.'}
+    open(el('h2','','Restore backup?'),el('p','note','This replaces all records now on this phone with '+Object.keys(data).filter(k=>k!=='settings').length+' student(s) from the file.'),el('div','row',btn('Cancel',close),btn('Restore',()=>{
+      try{localStorage.setItem('register',JSON.stringify(data));docs=data;autoFill();$('status').textContent='Backup restored.'}catch(e){$('status').textContent='Could not restore on this phone.'}
       close();render();
     },'primary')));
   };
@@ -161,8 +232,9 @@ function detail(s){
   'Sun Mon Tue Wed Thu Fri Sat'.split(' ').forEach(d=>grid.append(el('span','',d)));
   for(let i=0;i<cal.getDay();i++)grid.append(el('i'));
   for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
-    const date=y+'-'+pad(m+1)+'-'+pad(d),v=s.marks[date]||'';
-    const b=btn(String(d),()=>mark(date),v+(date===today?' today':''));
+    const date=y+'-'+pad(m+1)+'-'+pad(d),v=(s.marks[date]||'').toUpperCase();
+    const b=btn(String(d),()=>{if(!picked)return mark(date);picked.has(date)?picked.delete(date):picked.add(date);render()},v+(date===today?' today':'')+(picked&&picked.has(date)?' picked':''));
+    if(picked)b.setAttribute('aria-pressed',picked.has(date));
     b.append(el('small','',v||'–'));b.disabled=!ready;
     b.setAttribute('aria-label',nice(date)+' '+({P:'present',A:'absent',H:'holiday'}[v]||'not marked'));
     grid.append(b);
@@ -170,33 +242,61 @@ function detail(s){
   const move=n=>{cal=new Date(y,m+n,1);render()};
   const prev=btn('◀',()=>move(-1)),next=btn('▶',()=>move(1));
   return[
-    el('div','head',btn('←',()=>{page='home';render()}),el('h1','',s.name),rep,btn('✎',()=>form(s))),
+    el('div','head',btn('←',()=>{page='home';picked=null;render()}),el('h1','',s.name),rep,btn('✎',()=>form(s))),
     el('p','note','Month '+(c?c.n:x.done+1)+' · '+(c?c.P:0)+' of '+s.days+' days done · '+x.toGo),
-    el('div','tiles',tile(c?c.P:0,'Present'),tile(c?c.A:0,'Absent'),tile(x.left,(x.left===1?'Day':'Days')+' to complete')),
+    el('div','tiles',tile(c?c.P:0,'Present'),tile(c?c.A:0,'Absent'),el('div','tile dates',el('b','',c?short(c.from)+' –\n'+short(c.to):'Not started'),el('small','','Month dates'))),
     el('div','card',el('div','due','Amount to pay: '+rs(x.total)),el('div','row',el('p','note','This month ₹0 + earlier unpaid '+rs(x.total)+' ('+x.unpaid+')'),el('p','cur','Current Month - '+x.left+(x.left===1?' day':' days')+' left to complete'))),
-    el('div','card',el('div','head',prev,el('h1','',cal.toLocaleDateString('en-IN',{month:'long',year:'numeric'})),next),grid,el('p','note','Tap a date: P present, A absent, H holiday.'))
+    el('div','card',el('div','head',prev,el('h1','',cal.toLocaleDateString('en-IN',{month:'long',year:'numeric'})),next),grid,...picker(y,m))
   ];
 }
 function report(s){
   const x=summary(s),kids=[el('div','head',btn('←',()=>{page='student';render()}),el('h1','',s.name+' – salary report'))];
   kids.push(el('div','card',line('1 month',s.days+' present days'),line('Monthly fee',rs(s.fee)),line('Months completed',x.done),line('Received',rs(x.paid*s.fee)),line('Amount to pay',rs(x.total))));
-  const text=[s.name+' - fee report ('+nice(today)+')'];
   for(const m of x.list){
     const state=!m.done?'Running':m.n<=x.paid?'Paid':'Unpaid';
-    const range=nice(m.from)+' to '+nice(m.to);
-    const card=el('div','card',el('h2','','Month '+m.n+' · '+state),el('p','note',range),line('Present / Absent',m.P+' / '+m.A),line('Amount',m.done?rs(s.fee):x.toGo));
+    const card=el('div','card',el('h2','','Month '+m.n+' · '+state),el('p','note',nice(m.from)+' to '+nice(m.to)),line('Present / Absent',m.P+' / '+m.A),line('Amount',m.done?rs(s.fee):x.toGo));
     if(m.done&&m.n===x.paid+1){const b=btn('Mark as paid',()=>put(student(sid),{paid:x.paid+1}),'primary');b.disabled=!ready;card.append(b)}
     if(m.done&&m.n===x.paid){const b=btn('Undo paid',()=>put(student(sid),{paid:x.paid-1}));b.disabled=!ready;card.append(b)}
     kids.push(card);
-    text.push('Month '+m.n+' ('+range+'): '+m.P+' present, '+m.A+' absent, '+(m.done?rs(s.fee)+', '+state:x.toGo));
   }
-  text.push('Amount to pay: '+rs(x.total));
   if(!x.list.length)kids.push(el('p','note','Mark attendance on the calendar to start Month 1.'));
-  const share=btn('Copy report to share',async()=>{
-    try{await navigator.clipboard.writeText(text.join('\n'));share.textContent='Copied. Paste it in WhatsApp.'}
-    catch(e){const t=el('textarea');t.value=text.join('\n');t.rows=8;share.after(t);t.select()}
-  },'primary');
-  kids.push(share);return kids;
+  const make=btn('Make receipt sheet',()=>receipt(student(sid)),'primary');make.disabled=!x.list.length;
+  kids.push(make);return kids;
+}
+function receipt(s){
+  const x=summary(s),W=1080,rows=x.list,H=640+rows.length*150+330;
+  const c=el('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
+  const text=(t,px,y,size,color,bold,align)=>{g.font=(bold?'bold ':'')+size+'px system-ui,sans-serif';g.fillStyle=color||'#1f2430';g.textAlign=align||'left';g.fillText(t,px,y,W-140)};
+  const rule=y=>{g.fillStyle='#d5d9e0';g.fillRect(70,y,W-140,3)};
+  g.fillStyle='#fff';g.fillRect(0,0,W,H);g.fillStyle='#0d6fc4';g.fillRect(0,0,W,180);
+  const title=x.total===0&&x.paid?'FEE RECEIPT':'FEE STATEMENT';
+  text(title,W/2,115,60,'#fff',true,'center');
+  text(s.name,70,270,52,'',true);
+  text('Date: '+nice(today),70,330,34,'#5d6472');
+  text('1 month = '+s.days+' present days',70,390,34,'#5d6472');
+  text('Monthly fee: '+rs(s.fee),W-70,390,34,'#5d6472',false,'right');
+  rule(430);text('Month',70,490,32,'#5d6472',true);text('Amount',W-70,490,32,'#5d6472',true,'right');rule(520);
+  let y=590;
+  for(const m of rows){
+    const paid=m.done&&m.n<=x.paid;
+    text('Month '+m.n,70,y,40,'',true);
+    text(m.done?rs(s.fee):'—',W-70,y,40,'',true,'right');
+    text(short(m.from)+' '+m.from.slice(0,4)+' to '+short(m.to)+' '+m.to.slice(0,4)+'  ·  P '+m.P+'  A '+m.A,70,y+50,30,'#5d6472');
+    text(!m.done?x.toGo:paid?'PAID':'UNPAID',W-70,y+50,30,!m.done?'#5d6472':paid?'#2e7d32':'#c62828',true,'right');
+    rule(y+80);y+=150;
+  }
+  text('Received',70,y+30,40);text(rs(x.paid*s.fee),W-70,y+30,40,'#2e7d32',true,'right');
+  text('Amount to pay',70,y+120,52,'',true);text(rs(x.total),W-70,y+120,56,x.total?'#c62828':'#2e7d32',true,'right');
+  text('Thank you',W/2,y+230,34,'#5d6472',false,'center');
+  const url=c.toDataURL('image/png'),bytes=Uint8Array.from(atob(url.split(',')[1]),ch=>ch.charCodeAt(0));
+  const name=s.name.replace(/[^\p{L}\p{M}\p{N}]+/gu,'-')+'-fee-'+today+'.png';
+  const file=new File([bytes],name,{type:'image/png'});
+  const img=el('img');img.src=url;img.alt=title+' for '+s.name;img.style.width='100%';
+  const down=()=>{const a=el('a');a.href=URL.createObjectURL(file);a.download=name;a.click()};
+  const kids=[img];
+  if(navigator.canShare&&navigator.canShare({files:[file]}))kids.push(btn('Share',()=>navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')down()}),'primary'));
+  kids.push(btn('Download',down),btn('Close',close));
+  open(...kids);
 }
 function render(){
   const s=page!=='home'&&student(sid);
@@ -204,9 +304,10 @@ function render(){
   $('view').replaceChildren(...(page==='home'?home():page==='student'?detail(s):report(s)));
 }
 render();
-try{docs=JSON.parse(localStorage.getItem('register'))||{};ready=true;$('status').textContent=''}
+try{docs=JSON.parse(localStorage.getItem('register'))||{};ready=true;$('status').textContent='';autoFill()}
 catch(e){$('status').textContent='Cannot read saved records. Open this in Chrome, not in a private tab.'}
 render();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(iso(new Date())!==today)location.reload()});
 navigator.storage?.persist?.();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{if(ready)$('status').textContent='Ready to use offline.'}).catch(()=>{$('status').textContent='Offline mode could not start.'});
 </script>
