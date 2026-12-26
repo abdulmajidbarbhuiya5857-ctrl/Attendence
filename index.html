@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#0d6fc4">
+<title>Class attendance register</title>
+<style>
+/* layout: phone column; student list -> student page (tiles, amount, calendar) -> report */
+:root{--bg:#f4f5f7;--card:#fff;--fg:#1f2430;--mute:#5d6472;--line:#dde0e6;--accent:#0d6fc4;--on:#fff;--p:#2e7d32;--a:#c62828;--h:#a35200}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11141a;--card:#1b2029;--fg:#eceef3;--mute:#a1a9b8;--line:#313846;--accent:#64b5f6;--on:#06213a;--p:#77d17c;--a:#ff8a80;--h:#ffb74d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#11141a;--card:#1b2029;--fg:#eceef3;--mute:#a1a9b8;--line:#313846;--accent:#64b5f6;--on:#06213a;--p:#77d17c;--a:#ff8a80;--h:#ffb74d;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding-block:14px 96px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:12px}
+h1{font-size:21px;margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+h2{font-size:17px;margin:0;color:var(--accent)}
+button,input{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+button{cursor:pointer}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.head,.row{display:flex;align-items:center;gap:8px}
+.row>*{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.student{display:flex;flex-direction:column;gap:2px;text-align:left;padding:16px;font-weight:600;overflow-wrap:anywhere}
+.student small{font-weight:400;font-size:14px;color:var(--p)}.student small.owe{color:var(--a);font-weight:700}
+#plus{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));width:60px;height:60px;border-radius:50%;font-size:32px;line-height:1;padding:0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 4px;text-align:center}
+.tile b{display:block;font-size:21px;font-variant-numeric:tabular-nums}.tile small{color:var(--mute);font-size:12px}
+.due{color:var(--p);font-size:22px;font-weight:700;text-align:right}
+.note{color:var(--mute);font-size:13px;margin:0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal>span{font-size:11px;color:var(--mute)}
+.cal button{padding:6px 0;border-radius:8px;min-height:48px;font-size:15px}
+.cal button small{display:block;font-weight:700;font-size:12px}
+.cal .today{border:2px solid var(--accent)}
+.P{background:var(--p)!important;color:var(--card)!important}
+.A{background:var(--a)!important;color:var(--card)!important}
+.H{background:var(--h)!important;color:var(--card)!important}
+[hidden]{display:none!important}
+.cur{margin:0;font-size:13px;text-align:right}
+.line{display:flex;justify-content:space-between;gap:8px}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+#sheet>div{background:var(--card);width:100%;max-width:480px;box-sizing:border-box;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:10px;max-height:85%;overflow:auto}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+body{margin:0}
+</style></head><body>
+<main><p class="note" id="status">Loading your register…</p><div id="view" style="display:flex;flex-direction:column;gap:12px"></div></main>
+<div id="sheet" hidden><div id="box"></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const nice=s=>new Date(s+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+const rs=n=>'₹'+Number(n).toLocaleString('en-IN');
+const today=iso(new Date());
+let docs={},pending={},ready=false,col=null,page='home',sid=null,cal=new Date(new Date().getFullYear(),new Date().getMonth(),1);
+const chains={};
+const get=id=>id in pending?pending[id].v:docs[id];
+const ids=()=>[...new Set([...Object.keys(docs),...Object.keys(pending)])].filter(k=>get(k));
+function student(id){
+  const s=get(id);if(!s)return null;
+  const old={};ids().filter(k=>k.startsWith('d-')).forEach(k=>{const m=(get(k).marks||{})[id];if(m)old[k.slice(2)]=m});
+  return{id,name:s.name,days:s.days||12,fee:s.fee||0,paid:s.paid||0,marks:{...old,...s.marks}};
+}
+/* A custom month is complete after s.days present days. Absent days fall inside it but do not count. */
+function months(s){
+  const list=[];let m=null;
+  Object.keys(s.marks).sort().forEach(d=>{
+    const x=s.marks[d];if(x!=='P'&&x!=='A')return;
+    if(!m){m={n:list.length+1,from:d,to:d,P:0,A:0,done:false};list.push(m)}
+    m.to=d;m[x]++;
+    if(m.P>=s.days){m.done=true;m=null}
+  });
+  return list;
+}
+function summary(s){
+  const list=months(s),last=list[list.length-1];
+  const cur=last&&!last.done?last:null,done=list.filter(m=>m.done);
+  const paid=Math.min(s.paid,done.length),unpaid=done.length-paid;
+  const left=s.days-(cur?cur.P:0);
+  return{list,cur,done:done.length,paid,unpaid,left,toGo:left+(left===1?' day':' days')+' to complete',total:unpaid*s.fee};
+}
+function save(id,v){
+  const token={v};pending[id]=token;render();
+  if(!col){
+    if(v)docs[id]=v;else delete docs[id];delete pending[id];
+    try{localStorage.setItem('register',JSON.stringify(docs))}catch(e){$('status').textContent='Could not save on this phone.'}
+    render();return;
+  }
+  chains[id]=(chains[id]||Promise.resolve()).then(async()=>{
+    if(pending[id]!==token)return;
+    try{v?await col.doc(id).set(v):await col.doc(id).delete();$('status').textContent='Saved'}
+    catch(e){$('status').textContent='Not saved. Check your internet and try again.'}
+    if(pending[id]===token){delete pending[id];render()}
+  });
+}
+const put=(s,change)=>{const{id,...v}={...s,...change};save(id,v)};
+function el(tag,cls,...kids){const e=document.createElement(tag);if(cls)e.className=cls;e.append(...kids.filter(k=>k!=null));return e}
+function btn(text,fn,cls){const b=el('button',cls,text);b.onclick=fn;return b}
+const line=(a,b)=>el('div','line',el('span','',a),el('b','',String(b)));
+function close(){$('sheet').hidden=true}
+function open(...kids){$('box').replaceChildren(...kids);$('sheet').hidden=false}
+$('sheet').onclick=e=>{if(e.target===$('sheet'))close()};
+function field(label,type,value){const i=el('input');i.type=type;i.value=value;if(type==='number'){i.inputMode='numeric';i.min=0}return[el('label','',label,i),i]}
+function form(s){
+  const[n,ni]=field('Student name','text',s?s.name:'');
+  const[d,di]=field('1 month = how many present days?','number',s?s.days:12);
+  const[f,fi]=field('Fee for 1 month (₹)','number',s?s.fee:'');
+  const err=el('p','note');
+  const ok=btn(s?'Save':'Add student',()=>{
+    const name=ni.value.trim(),days=Math.floor(+di.value),fee=+fi.value;
+    if(!name||days<1||fi.value===''||fee<0){err.textContent='Fill in the name, days (1 or more) and fee.';return}
+    close();
+    if(s)put(student(s.id),{name,days,fee});
+    else save('s-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),{name,days,fee,paid:0,marks:{}});
+  },'primary');
+  const kids=[el('h2','',s?'Edit student':'Add student'),n,d,f,err,el('div','row',btn('Cancel',close),ok)];
+  if(s){
+    kids.splice(4,0,el('p','note','Changing days or fee recalculates all months.'));
+    const del=btn('Delete student',()=>{if(del.dataset.sure){close();page='home';save(s.id,null)}else{del.dataset.sure=1;del.textContent='Tap again to delete all records'}});
+    kids.push(del);
+  }
+  open(...kids);
+}
+function mark(date){
+  const set=x=>{close();const s=student(sid);put(s,{marks:{...s.marks,[date]:x}})};
+  open(el('h2','',nice(date)),btn('Present',()=>set('P'),'P'),btn('Absent',()=>set('A'),'A'),btn('Holiday',()=>set('H'),'H'),btn('Clear mark',()=>set('')),btn('Cancel',close));
+}
+function home(){
+  const list=ids().filter(k=>k.startsWith('s-')).map(student).sort((a,b)=>a.name.localeCompare(b.name));
+  const kids=[el('h1','','My students')];
+  for(const s of list){
+    const b=btn('',()=>{sid=s.id;page='student';cal=new Date(+today.slice(0,4),+today.slice(5,7)-1,1);render();scrollTo(0,0)},'student');
+    const due=summary(s).total;
+    b.append(el('span','',s.name),el('small',due?'owe':'','Fees pending: '+rs(due)));kids.push(b);
+  }
+  if(!list.length)kids.push(el('p','note',ready?'Tap + below to add your first student.':'Your students will appear here.'));
+  const plus=btn('+',()=>form(),'primary');plus.id='plus';plus.disabled=!ready;plus.setAttribute('aria-label','Add student');
+  const file=el('input');file.type='file';file.accept='.json,application/json';file.hidden=true;
+  file.onchange=async()=>{
+    let data;
+    try{data=JSON.parse(await file.files[0].text());if(!data||!Object.entries(data).every(([k,v])=>k.startsWith('s-')&&v&&typeof v.name==='string'&&v.marks))throw 0}
+    catch(e){$('status').textContent='That is not an attendance backup file.';return}
+    open(el('h2','','Restore backup?'),el('p','note','This replaces all records now on this phone with '+Object.keys(data).length+' student(s) from the file.'),el('div','row',btn('Cancel',close),btn('Restore',()=>{
+      try{localStorage.setItem('register',JSON.stringify(data));docs=data;$('status').textContent='Backup restored.'}catch(e){$('status').textContent='Could not restore on this phone.'}
+      close();render();
+    },'primary')));
+  };
+  const backup=btn('Save backup',()=>{
+    const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(docs)],{type:'application/json'}));
+    a.download='attendance-backup-'+today+'.json';a.click();
+  });
+  backup.disabled=!list.length;
+  kids.push(el('div','row',backup,btn('Restore backup',()=>file.click())),file,plus);return kids;
+}
+function detail(s){
+  const x=summary(s),c=x.cur;
+  const tile=(v,t)=>el('div','tile',el('b','',String(v)),el('small','',t));
+  const rep=btn('',()=>{page='report';render();scrollTo(0,0)});
+  rep.innerHTML='<svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor" aria-hidden="true"><rect x="2" y="11" width="4" height="9"/><rect x="9" y="6" width="4" height="14"/><rect x="16" y="2" width="4" height="18"/></svg>';
+  rep.setAttribute('aria-label','Student report');
+  const y=cal.getFullYear(),m=cal.getMonth(),grid=el('div','cal');
+  'Sun Mon Tue Wed Thu Fri Sat'.split(' ').forEach(d=>grid.append(el('span','',d)));
+  for(let i=0;i<cal.getDay();i++)grid.append(el('i'));
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const date=y+'-'+pad(m+1)+'-'+pad(d),v=s.marks[date]||'';
+    const b=btn(String(d),()=>mark(date),v+(date===today?' today':''));
+    b.append(el('small','',v||'–'));b.disabled=!ready;
+    b.setAttribute('aria-label',nice(date)+' '+({P:'present',A:'absent',H:'holiday'}[v]||'not marked'));
+    grid.append(b);
+  }
+  const move=n=>{cal=new Date(y,m+n,1);render()};
+  const prev=btn('◀',()=>move(-1)),next=btn('▶',()=>move(1));
+  return[
+    el('div','head',btn('←',()=>{page='home';render()}),el('h1','',s.name),rep,btn('✎',()=>form(s))),
+    el('p','note','Month '+(c?c.n:x.done+1)+' · '+(c?c.P:0)+' of '+s.days+' days done · '+x.toGo),
+    el('div','tiles',tile(c?c.P:0,'Present'),tile(c?c.A:0,'Absent'),tile(x.left,(x.left===1?'Day':'Days')+' to complete')),
+    el('div','card',el('div','due','Amount to pay: '+rs(x.total)),el('div','row',el('p','note','This month ₹0 + earlier unpaid '+rs(x.total)+' ('+x.unpaid+')'),el('p','cur','Current Month - '+x.left+(x.left===1?' day':' days')+' left to complete'))),
+    el('div','card',el('div','head',prev,el('h1','',cal.toLocaleDateString('en-IN',{month:'long',year:'numeric'})),next),grid,el('p','note','Tap a date: P present, A absent, H holiday.'))
+  ];
+}
+function report(s){
+  const x=summary(s),kids=[el('div','head',btn('←',()=>{page='student';render()}),el('h1','',s.name+' – salary report'))];
+  kids.push(el('div','card',line('1 month',s.days+' present days'),line('Monthly fee',rs(s.fee)),line('Months completed',x.done),line('Received',rs(x.paid*s.fee)),line('Amount to pay',rs(x.total))));
+  const text=[s.name+' - fee report ('+nice(today)+')'];
+  for(const m of x.list){
+    const state=!m.done?'Running':m.n<=x.paid?'Paid':'Unpaid';
+    const range=nice(m.from)+' to '+nice(m.to);
+    const card=el('div','card',el('h2','','Month '+m.n+' · '+state),el('p','note',range),line('Present / Absent',m.P+' / '+m.A),line('Amount',m.done?rs(s.fee):x.toGo));
+    if(m.done&&m.n===x.paid+1){const b=btn('Mark as paid',()=>put(student(sid),{paid:x.paid+1}),'primary');b.disabled=!ready;card.append(b)}
+    if(m.done&&m.n===x.paid){const b=btn('Undo paid',()=>put(student(sid),{paid:x.paid-1}));b.disabled=!ready;card.append(b)}
+    kids.push(card);
+    text.push('Month '+m.n+' ('+range+'): '+m.P+' present, '+m.A+' absent, '+(m.done?rs(s.fee)+', '+state:x.toGo));
+  }
+  text.push('Amount to pay: '+rs(x.total));
+  if(!x.list.length)kids.push(el('p','note','Mark attendance on the calendar to start Month 1.'));
+  const share=btn('Copy report to share',async()=>{
+    try{await navigator.clipboard.writeText(text.join('\n'));share.textContent='Copied. Paste it in WhatsApp.'}
+    catch(e){const t=el('textarea');t.value=text.join('\n');t.rows=8;share.after(t);t.select()}
+  },'primary');
+  kids.push(share);return kids;
+}
+function render(){
+  const s=page!=='home'&&student(sid);
+  if(!s)page='home';
+  $('view').replaceChildren(...(page==='home'?home():page==='student'?detail(s):report(s)));
+}
+render();
+try{docs=JSON.parse(localStorage.getItem('register'))||{};ready=true;$('status').textContent=''}
+catch(e){$('status').textContent='Cannot read saved records. Open this in Chrome, not in a private tab.'}
+render();
+navigator.storage?.persist?.();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{if(ready)$('status').textContent='Ready to use offline.'}).catch(()=>{$('status').textContent='Offline mode could not start.'});
+</script>
+</body></html>
