@@ -35,6 +35,17 @@ button{cursor:pointer}button:disabled{opacity:.5}
 .A{background:var(--a)!important;color:var(--card)!important}
 .H{background:var(--h)!important;color:var(--card)!important}
 .picked{outline:4px solid var(--accent);outline-offset:-4px}
+.head .dates{flex:none;padding:6px 8px}
+button.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}button.tile small{color:var(--mute);font-size:12px}
+.row.two{align-items:stretch}.two>button{flex:1 1 0;min-height:44px;padding:6px 4px;font-size:13px;color:#1f2430}
+.two>button:first-child{background:#dcecfb;border-color:#b9d8f5}
+.two>button:last-child{background:#eceef2;border-color:#d5d9e0}
+.two>button.on{background:#d9f2da;border-color:#aedcb0}
+.head .small{flex:none;padding:6px 14px;font-size:14px;background:#dcecfb;border-color:#b9d8f5;color:#1f2430}
+.tiles.two-up{grid-template-columns:1fr 1fr}.tile b.got{color:var(--p)}.tile b.owe{color:var(--a)}
+.chart{display:flex;flex-direction:column;gap:4px}.chart .line span{min-width:0;overflow-wrap:anywhere}.chart .line b{white-space:nowrap}
+.track{display:flex;height:10px;background:var(--line);border-radius:5px;overflow:hidden}.track i.fp{background:var(--p)}.track i.fa{background:var(--a)}
+.cols{display:flex;align-items:flex-end;gap:8px;text-align:center}.cols>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px}.cols i{width:70%;background:var(--accent);border-radius:4px 4px 0 0}.cols small{color:var(--mute)}
 .dates b{font-size:15px;line-height:19px;white-space:pre-line}
 [hidden]{display:none!important}
 .cur{margin:0;font-size:13px;text-align:right}
@@ -80,6 +91,17 @@ function months(s){
     if(m.P>=s.days){m.done=true;m=null}
   });
   return list;
+}
+/* The day the running month will finish. Unmarked days from today on count as classes; absent, holiday and missed days push it later. */
+function endDate(s,m){
+  const t=iso(new Date()),d=new Date(m.from+'T00:00');let n=0;
+  for(let i=0;i<4000;i++){
+    const k=iso(d),x=(s.marks[k]||'').toUpperCase();
+    if(x==='P'||(!x&&k>=t))n++;
+    if(n>=s.days)return k;
+    d.setDate(d.getDate()+1);
+  }
+  return m.to;
 }
 function summary(s){
   const list=months(s),last=list[list.length-1];
@@ -208,9 +230,10 @@ function markSheet(){
 }
 function home(){
   const list=ids().filter(k=>k.startsWith('s-')).map(student).sort((a,b)=>a.name.localeCompare(b.name));
-  const kids=[el('h1','','My students'),btn('Present / Absent / Holiday',()=>markSheet(),'primary')];
-  const auto=btn('Automatic present: '+(settings().auto?'ON':'OFF'),toggleAuto,settings().auto?'P':'');auto.disabled=!ready;auto.setAttribute('aria-pressed',settings().auto);
-  kids.push(auto,el('p','note',settings().auto?'Every student is marked present each day until you turn this off.':'Tap to mark every student present each day.'));
+  const ins=btn('Insights',()=>{page='insights';render();scrollTo(0,0)},'small');
+  const kids=[el('div','head',el('h1','','My students'),ins)];
+  const auto=btn('Auto present: '+(settings().auto?'ON':'OFF'),toggleAuto,settings().auto?'on':'');auto.disabled=!ready;auto.setAttribute('aria-pressed',settings().auto);
+  kids.push(el('div','row two',btn('Present / Absent / Holiday',()=>markSheet()),auto),el('p','note',settings().auto?'Every student is marked present each day until you turn this off.':'Tap to mark every student present each day.'));
   for(const s of list){
     const b=btn('',()=>{sid=s.id;page='student';cal=new Date(+today.slice(0,4),+today.slice(5,7)-1,1);render();scrollTo(0,0)},'student');
     const due=summary(s).total;
@@ -241,6 +264,7 @@ function detail(s){
   const rep=btn('',()=>{page='report';render();scrollTo(0,0)});
   rep.innerHTML='<svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor" aria-hidden="true"><rect x="2" y="11" width="4" height="9"/><rect x="9" y="6" width="4" height="14"/><rect x="16" y="2" width="4" height="18"/></svg>';
   rep.setAttribute('aria-label','Student report');
+  rep.className='tile';rep.append(el('small','','Report'));
   const y=cal.getFullYear(),m=cal.getMonth(),grid=el('div','cal');
   'Sun Mon Tue Wed Thu Fri Sat'.split(' ').forEach(d=>grid.append(el('span','',d)));
   for(let i=0;i<cal.getDay();i++)grid.append(el('i'));
@@ -255,9 +279,9 @@ function detail(s){
   const move=n=>{cal=new Date(y,m+n,1);render()};
   const prev=btn('◀',()=>move(-1)),next=btn('▶',()=>move(1));
   return[
-    el('div','head',btn('←',()=>{page='home';picked=null;render()}),el('h1','',s.name),rep,btn('✎',()=>form(s))),
+    el('div','head',btn('←',()=>{page='home';picked=null;render()}),el('h1','',s.name),el('div','tile dates',el('b','',c?short(c.from)+' –\n'+short(endDate(s,c)):'Not started'),el('small','','Month dates')),btn('✎',()=>form(s))),
     el('p','note','Month '+(c?c.n:x.done+1)+' · '+(c?c.P:0)+' of '+s.days+' days done · '+x.toGo),
-    el('div','tiles',tile(c?c.P:0,'Present'),tile(c?c.A:0,'Absent'),el('div','tile dates',el('b','',c?short(c.from)+' –\n'+short(c.to):'Not started'),el('small','','Month dates'))),
+    el('div','tiles',tile(c?c.P:0,'Present'),tile(c?c.A:0,'Absent'),rep),
     el('div','card',el('div','due','Amount to pay: '+rs(x.total)),el('div','row',el('p','note','This month ₹0 + earlier unpaid '+rs(x.total)+' ('+x.unpaid+')'),el('p','cur','Current Month - '+x.left+(x.left===1?' day':' days')+' left to complete'))),
     el('div','card',el('div','head',prev,el('h1','',cal.toLocaleDateString('en-IN',{month:'long',year:'numeric'})),next),grid,...picker(y,m))
   ];
@@ -267,7 +291,7 @@ function report(s){
   kids.push(el('div','card',line('1 month',s.days+' present days'),line('Monthly fee',rs(s.fee)),line('Months completed',x.done),line('Received',rs(x.paid*s.fee)),line('Amount to pay',rs(x.total))));
   for(const m of x.list){
     const state=!m.done?'Running':m.n<=x.paid?'Paid':'Unpaid';
-    const card=el('div','card',el('h2','','Month '+m.n+' · '+state),el('p','note',nice(m.from)+' to '+nice(m.to)),line('Present / Absent',m.P+' / '+m.A),line('Amount',m.done?rs(s.fee):x.toGo));
+    const card=el('div','card',el('h2','','Month '+m.n+' · '+state),el('p','note',nice(m.from)+' to '+(m.done?nice(m.to):nice(endDate(s,m))+' (expected)')),line('Present / Absent',m.P+' / '+m.A),line('Amount',m.done?rs(s.fee):x.toGo));
     if(m.done&&m.n===x.paid+1){const b=btn('Mark as paid',()=>put(student(sid),{paid:x.paid+1}),'primary');b.disabled=!ready;card.append(b)}
     if(m.done&&m.n===x.paid){const b=btn('Undo paid',()=>put(student(sid),{paid:x.paid-1}));b.disabled=!ready;card.append(b)}
     kids.push(card);
@@ -294,7 +318,8 @@ function receipt(s){
     const paid=m.done&&m.n<=x.paid;
     text('Month '+m.n,70,y,40,'',true);
     text(m.done?rs(s.fee):'—',W-70,y,40,'',true,'right');
-    text(short(m.from)+' '+m.from.slice(0,4)+' to '+short(m.to)+' '+m.to.slice(0,4)+'  ·  P '+m.P+'  A '+m.A,70,y+50,30,'#5d6472');
+    const end=m.done?m.to:endDate(s,m);
+    text(short(m.from)+' '+m.from.slice(0,4)+' to '+short(end)+' '+end.slice(0,4)+(m.done?'':' (expected)')+'  ·  P '+m.P+'  A '+m.A,70,y+50,30,'#5d6472');
     text(!m.done?x.toGo:paid?'PAID':'UNPAID',W-70,y+50,30,!m.done?'#5d6472':paid?'#2e7d32':'#c62828',true,'right');
     rule(y+80);y+=150;
   }
@@ -311,10 +336,38 @@ function receipt(s){
   kids.push(btn('Download',down),btn('Close',close));
   open(...kids);
 }
+function bar(label,parts,max,value){
+  const track=el('div','track');
+  for(const[n,cls] of parts){const i=el('i',cls);i.style.width=(max?n/max*100:0)+'%';track.append(i)}
+  return el('div','chart',el('div','line',el('span','',label),el('b','',value)),track);
+}
+function insights(){
+  const all=ids().filter(k=>k.startsWith('s-')).map(student).sort((a,b)=>a.name.localeCompare(b.name)).map(s=>{
+    const x=summary(s),v=Object.values(s.marks).map(m=>(m||'').toUpperCase());
+    return{s,x,got:x.paid*s.fee,P:v.filter(m=>m==='P').length,A:v.filter(m=>m==='A').length};
+  });
+  const got=all.reduce((n,a)=>n+a.got,0),due=all.reduce((n,a)=>n+a.x.total,0);
+  const tile=(v,t,cls)=>el('div','tile',el('b',cls,String(v)),el('small','',t));
+  const kids=[el('div','head',btn('←',()=>{page='home';render()}),el('h1','','Insights')),
+    el('div','tiles two-up',tile(rs(got),'Total money received','got'),tile(rs(due),'Total fees pending','owe')),
+    el('div','card',bar('Fees collected',[[got,'fp'],[due,'fa']],got+due,got+due?Math.round(got/(got+due)*100)+'%':'No fees yet'),el('p','note','Green is received, red is pending.'))];
+  if(!all.length){kids.push(el('p','note','Add students to see their records.'));return kids}
+  const now=new Date(),mon=[];
+  for(let i=5;i>=0;i--){
+    const d=new Date(now.getFullYear(),now.getMonth()-i,1),key=iso(d).slice(0,7);
+    mon.push([d.toLocaleDateString('en-IN',{month:'short'}),all.reduce((n,a)=>n+Object.entries(a.s.marks).filter(([k,m])=>k.startsWith(key)&&k<=today&&(m||'').toUpperCase()==='P').length,0)]);
+  }
+  const top=Math.max(...mon.map(m=>m[1]),1);
+  kids.push(el('div','card',el('h2','','Classes attended, last 6 months'),el('div','cols',...mon.map(([name,n])=>{const i=el('i');i.style.height=n/top*90+'px';return el('div','',el('b','',String(n)),i,el('small','',name))}))));
+  const most=Math.max(...all.map(a=>a.got+a.x.total),1);
+  kids.push(el('div','card',el('h2','','Fees by student'),...all.map(a=>bar(a.s.name,[[a.got,'fp'],[a.x.total,'fa']],most,rs(a.got)+' / '+rs(a.x.total))),el('p','note','Received / pending')));
+  kids.push(el('div','card',el('h2','','Attendance by student'),...all.map(a=>bar(a.s.name,[[a.P,'fp'],[a.A,'fa']],a.P+a.A,a.P+' P · '+a.A+' A'))));
+  return kids;
+}
 function render(){
-  const s=page!=='home'&&student(sid);
-  if(!s)page='home';
-  $('view').replaceChildren(...(page==='home'?home():page==='student'?detail(s):report(s)));
+  const s=page!=='home'&&page!=='insights'&&student(sid);
+  if(!s&&page!=='insights')page='home';
+  $('view').replaceChildren(...(page==='insights'?insights():page==='home'?home():page==='student'?detail(s):report(s)));
 }
 render();
 try{docs=JSON.parse(localStorage.getItem('register'))||{};ready=true;$('status').textContent='';autoFill()}
