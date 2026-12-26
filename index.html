@@ -298,7 +298,7 @@ function report(s){
   const x=summary(s),kids=[el('div','head',btn('←',()=>{page='student';render()}),el('h1','',s.name+' – salary report'))];
   kids.push(el('div','card',line('1 month',s.days+' present days'),line('Monthly fee',rs(s.fee)),line('Months completed',x.done),line('Received',rs(x.paid*s.fee)),line('Amount to pay',rs(x.total))));
   const rank=m=>!m.done?1:m.n>x.paid?0:2;
-  for(const m of [...x.list].sort((a,b)=>rank(a)-rank(b)||a.n-b.n)){
+  for(const m of [...x.list].sort((a,b)=>rank(a)-rank(b)||b.n-a.n)){
     const state=!m.done?'Running':m.n<=x.paid?'Paid':'Unpaid';
     const card=el('div','card',el('div','head mhead',el('h2','','Month '+m.n+' · '+state),btn('Insight',()=>monthSheet(student(sid),m.n),'mini'),btn('Receipt',()=>receipt(student(sid),m.n),'mini')),el('p','note',nice(m.from)+' to '+(m.done?nice(m.to):nice(endDate(s,m))+' (expected)')),line('Present / Absent / Holiday',m.P+' / '+m.A+' / '+m.H),line('Amount',m.done?rs(s.fee):x.toGo));
     if(m.done&&m.n===x.paid+1){const b=btn('Mark as paid',()=>put(student(sid),{paid:x.paid+1}),'primary');b.disabled=!ready;card.append(b)}
