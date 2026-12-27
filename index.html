@@ -47,6 +47,7 @@ button.tile{display:flex;flex-direction:column;align-items:center;justify-conten
 .track{display:flex;height:10px;background:var(--line);border-radius:5px;overflow:hidden}.track i.fp{background:var(--p)}.track i.fa{background:var(--a)}
 .cols{display:flex;align-items:flex-end;gap:8px;text-align:center}.cols>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px}.cols i{width:70%;background:var(--accent);border-radius:4px 4px 0 0}.cols small{color:var(--mute)}
 .mhead h2{flex:1;min-width:0}.mhead .mini{padding:6px 8px;font-size:13px}
+.mhead .paid{color:var(--p)}
 .dates b{font-size:15px;line-height:19px;white-space:pre-line}
 [hidden]{display:none!important}
 .cur{margin:0;font-size:13px;text-align:right}
@@ -300,7 +301,7 @@ function report(s){
   const rank=m=>!m.done?1:m.n>x.paid?0:2;
   for(const m of [...x.list].sort((a,b)=>rank(a)-rank(b)||b.n-a.n)){
     const state=!m.done?'Running':m.n<=x.paid?'Paid':'Unpaid';
-    const card=el('div','card',el('div','head mhead',el('h2','','Month '+m.n+' · '+state),btn('Insight',()=>monthSheet(student(sid),m.n),'mini'),btn('Receipt',()=>receipt(student(sid),m.n),'mini')),el('p','note',nice(m.from)+' to '+(m.done?nice(m.to):nice(endDate(s,m))+' (expected)')),line('Present / Absent / Holiday',m.P+' / '+m.A+' / '+m.H),line('Amount',m.done?rs(s.fee):x.toGo));
+    const card=el('div','card',el('div','head mhead',el('h2','','Month '+m.n+' · ',el('span',state==='Paid'?'paid':'',state)),btn('Insight',()=>monthSheet(student(sid),m.n),'mini'),btn('Receipt',()=>receipt(student(sid),m.n),'mini')),el('p','note',nice(m.from)+' to '+(m.done?nice(m.to):nice(endDate(s,m))+' (expected)')),line('Present / Absent / Holiday',m.P+' / '+m.A+' / '+m.H),line('Amount',m.done?rs(s.fee):x.toGo));
     if(m.done&&m.n===x.paid+1){const b=btn('Mark as paid',()=>put(student(sid),{paid:x.paid+1}),'primary');b.disabled=!ready;card.append(b)}
     if(m.done&&m.n===x.paid){const b=btn('Undo paid',()=>put(student(sid),{paid:x.paid-1}));b.disabled=!ready;card.append(b)}
     kids.push(card);
